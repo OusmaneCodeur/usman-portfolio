@@ -1,12 +1,15 @@
 import { useState } from "react";
 import Button from "./Button";
 import { FiSend } from "react-icons/fi";
+import { supabase } from "../lib/supabase";
+import { useLanguage } from "../i18n/LanguageContext";
 
 const FORM_ID = (process.env.REACT_APP_FORMSPREE_ID || "").trim();
 const empty = { name: "", email: "", subject: "", message: "" };
 const emailOk = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 
 export default function ContactForm() {
+  const { t } = useLanguage();
   const [values, setValues] = useState(empty);
   const [errors, setErrors] = useState({});
   const [status, setStatus] = useState("idle"); // idle | loading | success | error
@@ -29,37 +32,63 @@ export default function ContactForm() {
     const err = validate();
     setErrors(err);
     if (Object.keys(err).length) return;
-    if (!FORM_ID) {
+    if (!FORM_ID && !supabase) {
       setStatus("error");
-      setFeedback("Le formulaire n'est pas encore configuré. Écrivez-moi directement par email.");
+      setFeedback("Le formulaire de contact n'est pas configuré. Écrivez-moi directement par email.");
       return;
     }
     setStatus("loading");
-    try {
-      const res = await fetch(`https://formspree.io/f/${FORM_ID}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(values),
-      });
-      if (!res.ok) throw new Error("Échec de l'envoi");
+
+    const databaseRequest = supabase
+      ? supabase.from("portfolio_messages").insert({
+          sender_name: values.name.trim(),
+          sender_email: values.email.trim(),
+          subject: values.subject.trim(),
+          body: values.message.trim(),
+        })
+      : Promise.resolve({ error: new Error("Supabase n'est pas configuré.") });
+    const formspreeRequest = FORM_ID
+      ? fetch(`https://formspree.io/f/${FORM_ID}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(values),
+        }).then((response) => {
+          if (!response.ok) throw new Error("Formspree n'a pas accepté le message.");
+          return response;
+        })
+      : Promise.resolve(null);
+
+    const [databaseResult, formspreeResult] = await Promise.allSettled([databaseRequest, formspreeRequest]);
+    const savedInSupabase = databaseResult.status === "fulfilled" && !databaseResult.value.error;
+    const sentByFormspree = formspreeResult.status === "fulfilled" && Boolean(formspreeResult.value);
+
+    if (savedInSupabase && sentByFormspree) {
       setStatus("success");
-      setFeedback("Merci ! Votre message a bien été envoyé. Nous vous répondrons dans les plus brefs délais.");
+      setFeedback("Merci ! Votre message est enregistré et a bien été envoyé.");
       setValues(empty);
-    } catch (error) {
+    } else if (savedInSupabase) {
+      setStatus("success");
+      setFeedback("Votre message est enregistré dans la boîte Admin. La notification Formspree n'a pas pu être confirmée.");
+      setValues(empty);
+    } else if (sentByFormspree) {
       setStatus("error");
-      setFeedback("Une erreur est survenue : votre message n'a pas pu être envoyé. Réessayez ou écrivez-moi par email.");
+      setFeedback("Votre message a été transmis par e-mail, mais n'a pas pu être enregistré dans la boîte Admin. Évite de le renvoyer ; contacte directement l'administrateur à propos de ce problème.");
+      setValues(empty);
+    } else {
+      setStatus("error");
+      setFeedback("Le message n'a été ni enregistré ni envoyé. Vérifie la configuration puis réessaie.");
     }
   };
 
   const field = (name, label, props = {}) => (
     <div className="field">
-      <label htmlFor={name}>{label}</label>
+      <label htmlFor={name}>{t(label)}</label>
       {props.textarea ? (
         <textarea id={name} name={name} rows="5" value={values[name]} onChange={change} aria-invalid={!!errors[name]} />
       ) : (
         <input id={name} name={name} type={props.type || "text"} value={values[name]} onChange={change} aria-invalid={!!errors[name]} />
       )}
-      {errors[name] && <span className="field__error" role="alert">{errors[name]}</span>}
+      {errors[name] && <span className="field__error" role="alert">{t(errors[name])}</span>}
     </div>
   );
 
@@ -69,11 +98,11 @@ export default function ContactForm() {
       {field("email", "Adresse email", { type: "email" })}
       {field("subject", "Sujet")}
       {field("message", "Message", { textarea: true })}
-      <Button type="submit" disabled={status === "loading"} icon={<FiSend />}>
-        {status === "loading" ? "Envoi en cours…" : "Envoyer mon message"}
+      <Button type="submit" data-analytics-key="contact:submit" disabled={status === "loading"} icon={<FiSend />}>
+        {status === "loading" ? t("Envoi en cours…") : t("Envoyer mon message")}
       </Button>
       {(status === "success" || status === "error") && (
-        <p className={`form-msg form-msg--${status}`} role="status">{feedback}</p>
+        <p className={`form-msg form-msg--${status}`} role="status">{t(feedback)}</p>
       )}
     </form>
   );

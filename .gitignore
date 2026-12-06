@@ -5,7 +5,7 @@
 /build/
 /coverage/
 
-# Environment variables (keep the example template)
+# Local environment variables
 .env*
 !.env.example
 

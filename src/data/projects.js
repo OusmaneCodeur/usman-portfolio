@@ -48,7 +48,7 @@ const projects = [
     features: ["Saisie du contenu à convertir.", "Génération dynamique du QR code.", "Affichage du QR code généré.", "Interface simple et responsive."],
     contribution: ["Conception de l'interface et développement de la logique de génération du QR code."],
     tech: ["HTML5", "CSS3", "JavaScript"],
-    links: { demo: "https://code-qr-fwcnq6vlc-ousmane-diengs-projects.vercel.app/", github: "https://github.com/votre-compte/qrcode-generator" },
+    links: { demo: "https://code-qr-fwcnq6vlc-ousmane-diengs-projects.vercel.app/" },
   },
   {
     id: "ndakarou", title: "Ndakarou", categories: ["UI/UX Design"], categoryLabel: "UX/UI Design et étude académique",

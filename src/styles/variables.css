@@ -7,6 +7,10 @@
   --alt: #F5F5F5;
   --border: #E5E5E5;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+  --shadow-card: 0 14px 36px rgba(17, 24, 39, .07);
+  --shadow-lift: 0 24px 54px rgba(17, 24, 39, .14);
+  --motion-out: cubic-bezier(.2, .8, .2, 1);
+  --surface-glass: color-mix(in srgb, var(--bg) 78%, transparent);
   --nav-bg: rgba(255, 255, 255, 0.88);
   --radius: 18px;
   --font-title: "Space Grotesk", "Segoe UI", sans-serif;
@@ -20,6 +24,9 @@
   --alt: #131313;
   --border: #2a2a2a;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  --shadow-card: 0 14px 36px rgba(0, 0, 0, .24);
+  --shadow-lift: 0 24px 54px rgba(0, 0, 0, .42);
+  --surface-glass: color-mix(in srgb, var(--bg) 78%, transparent);
   --nav-bg: rgba(13, 13, 13, 0.88);
 }
 /* Sections toujours sombres (alternance clair/sombre) */

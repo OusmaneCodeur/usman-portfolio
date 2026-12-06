@@ -1,38 +1,58 @@
-import { FiMapPin, FiCode, FiMonitor, FiTarget, FiDownload } from "react-icons/fi";
+import { useState } from "react";
+import { FiMapPin, FiCode, FiMonitor, FiTarget, FiEye } from "react-icons/fi";
 import SectionTitle from "../components/SectionTitle";
 import Button from "../components/Button";
-import profile from "../data/profile";
+import { usePortfolioData } from "../context/PortfolioDataContext";
+import { useLanguage } from "../i18n/LanguageContext";
+import CVModal from "../components/CVModal";
 
-const infos = [
-  [FiMapPin, "Localisation", "Dakar, Sénégal"],
-  [FiCode, "Spécialité", "Développement Web"],
-  [FiMonitor, "Domaine complémentaire", "Référent Digital"],
-  [FiTarget, "Objectif", "Opportunités professionnelles et collaborations freelance"],
-];
+const factIcons = {
+  "map-pin": FiMapPin,
+  code: FiCode,
+  monitor: FiMonitor,
+  target: FiTarget,
+};
 
 export default function About() {
+  const { profile, cv, cvLoading, cvError } = usePortfolioData();
+  const { t } = useLanguage();
+  const [cvModalOpen, setCvModalOpen] = useState(false);
+
   return (
     <section id="apropos" className="section section--dark">
       <div className="container about__grid">
         <div className="reveal">
           <SectionTitle eyebrow="À propos" title="Derrière les idées, une passion pour le digital." />
-          <p>Je suis Ousmane DIENG, Développeur Web et Référent Digital basé à Guédiawaye, Dakar.</p>
-          <p>Mon parcours associe le développement d'applications web et mobiles, le design graphique, la communication digitale et la gestion de projets numériques.</p>
-          <p>Mes différentes formations et mes projets personnels et académiques m'ont permis de développer une vision polyvalente du numérique.</p>
-          <p>J'aime comprendre les besoins, imaginer des solutions, concevoir des interfaces et participer à la réalisation de projets qui répondent à des problématiques concrètes.</p>
-          <p>Ma démarche repose sur la créativité, la rigueur, l'analyse et l'envie d'apprendre continuellement.</p>
-          <Button href={profile.cv} download icon={<FiDownload />}>Télécharger mon CV</Button>
+          {profile.aboutParagraphs.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+          <Button
+            onClick={() => setCvModalOpen(true)}
+            data-analytics-key="cv:view"
+            icon={<FiEye />}
+          >
+            {t("Consulter mon CV")}
+          </Button>
         </div>
         <div className="about__infos">
-          {infos.map(([Icon, label, value]) => (
-            <div key={label} className="card info-card reveal">
+          {profile.aboutFacts.map((fact) => {
+            const Icon = factIcons[fact.icon_key] || FiTarget;
+            return (
+            <div key={fact.label} className="card info-card reveal">
               <Icon />
-              <span className="muted">{label}</span>
-              <strong>{value}</strong>
+              <span className="muted">{t(fact.label)}</span>
+              <strong>{fact.value}</strong>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
+      {cvModalOpen && (
+        <CVModal
+          cv={cv}
+          loading={cvLoading}
+          error={cvError}
+          onClose={() => setCvModalOpen(false)}
+        />
+      )}
     </section>
   );
 }

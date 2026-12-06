@@ -1,8 +1,10 @@
 import SectionTitle from "../components/SectionTitle";
 import SkillCard from "../components/SkillCard";
-import skills from "../data/skills";
+import { usePortfolioData } from "../context/PortfolioDataContext";
 
 export default function Skills() {
+  const { skills } = usePortfolioData();
+
   return (
     <section id="competences" className="section">
       <div className="container">

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { FiMapPin, FiArrowRight, FiArrowDown, FiMail } from "react-icons/fi";
 import Button from "../components/Button";
 import Socials from "../components/Socials";
@@ -6,9 +7,14 @@ import { useLanguage } from "../i18n/LanguageContext";
 
 const base = process.env.PUBLIC_URL || "";
 
+export function getHeroGreeting(hour = new Date().getHours()) {
+  return hour >= 5 && hour < 18 ? "Bonjour, je suis" : "Bonsoir, je suis";
+}
+
 export default function Hero() {
   const { profile, settings } = usePortfolioData();
   const { t } = useLanguage();
+  const [greeting, setGreeting] = useState(getHeroGreeting);
   const statusLabels = {
     employed: t("En poste"),
     internship: t("En stage"),
@@ -17,11 +23,35 @@ export default function Hero() {
   };
   const statusLabel = settings?.professionalStatusLabel || statusLabels[settings?.professionalStatus];
 
+  useEffect(() => {
+    let timeoutId;
+    const updateGreeting = () => {
+      const now = new Date();
+      const hour = now.getHours();
+      setGreeting(getHeroGreeting(hour));
+
+      const nextChange = new Date(now);
+      if (hour < 5) {
+        nextChange.setHours(5, 0, 0, 0);
+      } else if (hour < 18) {
+        nextChange.setHours(18, 0, 0, 0);
+      } else {
+        nextChange.setDate(nextChange.getDate() + 1);
+        nextChange.setHours(5, 0, 0, 0);
+      }
+
+      timeoutId = window.setTimeout(updateGreeting, nextChange.getTime() - now.getTime());
+    };
+
+    updateGreeting();
+    return () => window.clearTimeout(timeoutId);
+  }, []);
+
   return (
     <section id="accueil" className="section hero" style={{ "--hero-watermark": `url("${base}/images/FauconPèlerin.png")` }}>
       <div className="container hero__grid">
         <div className="hero__text">
-          <span className="eyebrow anim anim-1">{t("Bonjour, je suis")}</span>
+          <span className="eyebrow anim anim-1">{t(greeting)}</span>
           <h1 className="anim anim-2">{profile.name}</h1>
           <p className="hero__role anim anim-3">{profile.role}</p>
           <p className="hero__intro anim anim-3">{profile.heroIntro}</p>

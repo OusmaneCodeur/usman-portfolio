@@ -14,6 +14,7 @@ export default function ContactForm() {
   const [errors, setErrors] = useState({});
   const [status, setStatus] = useState("idle"); // idle | loading | success | error
   const [feedback, setFeedback] = useState("");
+  const [feedbackValues, setFeedbackValues] = useState({});
 
   const change = (e) => setValues({ ...values, [e.target.name]: e.target.value });
 
@@ -32,6 +33,7 @@ export default function ContactForm() {
     const err = validate();
     setErrors(err);
     if (Object.keys(err).length) return;
+    const submittedName = values.name.trim();
     if (!FORM_ID && !supabase) {
       setStatus("error");
       setFeedback("Le formulaire de contact n'est pas configuré. Écrivez-moi directement par email.");
@@ -64,11 +66,13 @@ export default function ContactForm() {
 
     if (savedInSupabase && sentByFormspree) {
       setStatus("success");
-      setFeedback("Merci ! Votre message est enregistré et a bien été envoyé.");
+      setFeedback("Merci {{name}} pour votre message ! Votre demande a bien été reçue. Nous vous répondrons dans les plus brefs délais.");
+      setFeedbackValues({ name: submittedName });
       setValues(empty);
     } else if (savedInSupabase) {
       setStatus("success");
-      setFeedback("Votre message est enregistré dans la boîte Admin. La notification Formspree n'a pas pu être confirmée.");
+      setFeedback("Merci {{name}} pour votre message ! Votre demande a bien été reçue. Nous vous répondrons dans les plus brefs délais. La notification Formspree n'a pas pu être confirmée.");
+      setFeedbackValues({ name: submittedName });
       setValues(empty);
     } else if (sentByFormspree) {
       setStatus("error");
@@ -102,7 +106,7 @@ export default function ContactForm() {
         {status === "loading" ? t("Envoi en cours…") : t("Envoyer mon message")}
       </Button>
       {(status === "success" || status === "error") && (
-        <p className={`form-msg form-msg--${status}`} role="status">{t(feedback)}</p>
+        <p className={`form-msg form-msg--${status}`} role="status">{t(feedback, feedbackValues)}</p>
       )}
     </form>
   );

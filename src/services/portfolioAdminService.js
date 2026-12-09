@@ -96,7 +96,7 @@ export async function listAdminMessages() {
   const client = getClient();
   const [messageResult, replyResult] = await Promise.all([
     client.from("portfolio_messages").select("*").order("received_at", { ascending: false }),
-    client.from("portfolio_message_replies").select("*").order("created_at", { ascending: false }),
+    client.from("portfolio_message_replies").select("*").order("created_at", { ascending: true }),
   ]);
   if (messageResult.error) throw messageResult.error;
   if (replyResult.error) throw replyResult.error;
@@ -143,6 +143,7 @@ export async function sendAdminMessageReply(messageId, body) {
     throw new Error(message);
   }
   if (data?.error) throw new Error(data.error);
+  if (data?.sent !== true) throw new Error("L’Edge Function n’a pas confirmé l’envoi de l’e-mail.");
   return data;
 }
 

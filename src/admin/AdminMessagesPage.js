@@ -88,11 +88,14 @@ export default function AdminMessagesPage() {
       const result = await sendAdminMessageReply(selected.id, replyBody.trim());
       setReplyBody("");
       setNotice(result?.warning
-        ? "Réponse enregistrée, mais l'e-mail n'a pas pu être envoyé."
+        ? "L’e-mail a été envoyé, mais son statut n’a pas pu être actualisé. Vérifie l’historique avant de réessayer."
         : "Réponse envoyée par e-mail et enregistrée dans l’historique.");
       await load(false);
-    } catch {
-      setError("L’envoi réel de la réponse a échoué.");
+    } catch (replyError) {
+      await load(false);
+      setError(replyError instanceof Error && replyError.message
+        ? replyError.message
+        : "L’envoi réel de la réponse a échoué. Vérifie la configuration de l’Edge Function et de Resend.");
     } finally {
       setSending(false);
     }

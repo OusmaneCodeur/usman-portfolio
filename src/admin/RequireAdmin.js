@@ -1,15 +1,23 @@
-import { useState } from "react";
-import { Outlet } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Outlet, useLocation } from "react-router-dom";
 import { isAdminUser, useAuth } from "../auth/AuthContext";
 import { useLanguage } from "../i18n/LanguageContext";
 import LanguageSwitcher from "../components/LanguageSwitcher";
 import ThemeToggle from "../components/ThemeToggle";
+import { reportAdminAccessAttempt } from "../services/portfolioAdminService";
 import AdminLoginPage from "./AdminLoginPage";
 
 export default function RequireAdmin({ theme, onToggleTheme }) {
   const { t } = useLanguage();
   const { session, loading, signOut } = useAuth();
+  const location = useLocation();
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (loading || (session && isAdminUser(session.user))) return;
+    reportAdminAccessAttempt(location.pathname)
+      .catch((recordError) => console.warn("La tentative d’accès Admin n’a pas pu être enregistrée.", recordError.message));
+  }, [loading, location.pathname, session]);
 
   if (loading) {
     return <div className="admin-screen-state" role="status">{t("Vérification de la session…")}</div>;

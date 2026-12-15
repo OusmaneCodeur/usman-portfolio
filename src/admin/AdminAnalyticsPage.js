@@ -16,13 +16,15 @@ import {
 } from "recharts";
 import { supabase } from "../lib/supabase";
 import {
-  getAdminDashboardStats,
+  getAdminAccessAttemptSummary,
+  listAdminAccessAttemptPage,
   getAnalyticsChartData,
   getAnalyticsSummary,
 } from "../services/portfolioAdminService";
 import { useLanguage } from "../i18n/LanguageContext";
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
+const ACCESS_ATTEMPT_PAGE_SIZE = 10;
 const PIE_COLORS = ["#f39200", "#4c78a8", "#54a24b", "#e45756", "#b279a2", "#72b7b2"];
 const tooltipStyle = {
   backgroundColor: "var(--admin-surface)",
@@ -41,8 +43,9 @@ function dakarDate(date) {
   }).format(date);
 }
 
-function rangeFor(period, customStart, customEnd) {
-  const today = dakarDate(new Date());
+export function rangeFor(period, customStart, customEnd) {
+  const now = new Date();
+  const today = dakarDate(now);
   const [year, month, day] = today.split("-").map(Number);
   let start;
   let end;
@@ -50,33 +53,36 @@ function rangeFor(period, customStart, customEnd) {
   if (period === "custom") {
     if (!customStart || !customEnd || customStart > customEnd) return null;
     start = new Date(`${customStart}T00:00:00Z`);
-    end = new Date(`${customEnd}T00:00:00Z`);
-    end.setUTCDate(end.getUTCDate() + 1);
+    if (customEnd === today) {
+      end = now;
+    } else {
+      end = new Date(`${customEnd}T00:00:00Z`);
+      end.setUTCDate(end.getUTCDate() + 1);
+    }
     return [start, end];
   }
   if (period === "today") {
     start = new Date(Date.UTC(year, month - 1, day));
-    end = new Date(start);
-    end.setUTCDate(end.getUTCDate() + 1);
+    end = now;
   } else if (period === "yesterday") {
     end = new Date(Date.UTC(year, month - 1, day));
     start = new Date(end);
     start.setUTCDate(start.getUTCDate() - 1);
   } else if (period === "7d" || period === "30d") {
-    end = new Date(Date.UTC(year, month - 1, day + 1));
-    start = new Date(end);
-    start.setUTCDate(start.getUTCDate() - (period === "7d" ? 7 : 30));
+    end = now;
+    start = new Date(Date.UTC(year, month - 1, day));
+    start.setUTCDate(start.getUTCDate() - (period === "7d" ? 6 : 29));
   } else if (period === "12m") {
     start = new Date(Date.UTC(year, month - 12, 1));
-    end = new Date(Date.UTC(year, month, 1));
+    end = now;
   } else if (period === "month" || period === "previous-month") {
     const shift = period === "month" ? 0 : -1;
     start = new Date(Date.UTC(year, month - 1 + shift, 1));
-    end = new Date(Date.UTC(year, month + shift, 1));
+    end = period === "month" ? now : new Date(Date.UTC(year, month + shift, 1));
   } else if (period === "year" || period === "previous-year") {
     const shift = period === "year" ? 0 : -1;
     start = new Date(Date.UTC(year + shift, 0, 1));
-    end = new Date(Date.UTC(year + shift + 1, 0, 1));
+    end = period === "year" ? now : new Date(Date.UTC(year + shift + 1, 0, 1));
   } else {
     return null;
   }
@@ -128,6 +134,18 @@ function createVisitsSeries(dailyRows, buckets, monthly) {
   }));
 }
 
+export function createAccessAttemptSeries(dailyRows, buckets, monthly) {
+  const counts = new Map();
+  (dailyRows || []).forEach((row) => {
+    const key = monthly ? row.day.slice(0, 7) : row.day;
+    counts.set(key, (counts.get(key) || 0) + Number(row.attempts || 0));
+  });
+  return buckets.map((bucket) => ({
+    ...bucket,
+    attempts: counts.get(bucket.key) || 0,
+  }));
+}
+
 function createMessagesSeries(messages, buckets, monthly) {
   const counts = new Map();
   (messages || []).forEach((message) => {
@@ -158,6 +176,14 @@ function formatDate(value, language) {
   }).format(new Date(value));
 }
 
+function formatDateTime(value, language) {
+  return new Intl.DateTimeFormat(language === "fr" ? "fr-FR" : "en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Africa/Dakar",
+  }).format(new Date(value));
+}
+
 function ChartEmpty({ children }) {
   return <p className="admin-empty-copy admin-chart-empty">{children}</p>;
 }
@@ -171,29 +197,222 @@ function ChartCard({ title, children }) {
   );
 }
 
+function AdminAccessAttemptsSection({
+  language,
+  t,
+  range,
+  monthly,
+  rangeLabel,
+  summary,
+  tableData,
+  loading,
+  error,
+  search,
+  page,
+  pageSize,
+  sortAscending,
+  onSearchChange,
+  onPageChange,
+  onSort,
+  onRefresh,
+}) {
+  const buckets = useMemo(() => (range ? createBuckets(range, monthly) : []), [range, monthly]);
+  const attemptsSeries = useMemo(
+    () => createAccessAttemptSeries(summary?.daily, buckets, monthly),
+    [summary, buckets, monthly]
+  );
+  const pageCount = Math.max(1, Math.ceil((tableData?.total || 0) / pageSize));
+  const deviceLabels = {
+    desktop: t("Ordinateur"),
+    tablet: t("Tablette"),
+    mobile: t("Smartphone"),
+    unknown: t("Inconnu"),
+  };
+  const statusLabels = {
+    route_not_found: t("Route introuvable"),
+    session_missing: t("Session absente"),
+    admin_role_missing: t("Rôle Admin manquant"),
+  };
+
+  return (
+    <section className="admin-access-attempts" aria-labelledby="admin-access-attempts-title">
+      <div className="admin-module-heading">
+        <div>
+          <span className="admin-eyebrow">{t("Sécurité")}</span>
+          <h3 id="admin-access-attempts-title">{t("Tentatives d'accès à l'Admin")}</h3>
+          <p className="admin-muted">
+            {t("Période : {{range}}", { range: rangeLabel })}
+            {" · "}
+            {t("Visiteurs distincts estimés à partir d'une adresse réseau pseudonymisée.")}
+          </p>
+        </div>
+        <button
+          className="admin-button admin-button--secondary"
+          type="button"
+          onClick={onRefresh}
+          disabled={loading}
+        >
+          {t("Actualiser")}
+        </button>
+      </div>
+
+      {error && <p className="admin-alert" role="alert">{t(error)}</p>}
+      {loading ? (
+        <p className="admin-empty-copy" role="status">{t("Chargement des tentatives d'accès…")}</p>
+      ) : summary && tableData ? (
+        <>
+          <div className="admin-analytics-kpis admin-access-attempts-kpis">
+            {[
+              [t("Tentatives sur la période"), summary.total_attempts],
+              [t("Visiteurs distincts estimés"), summary.unique_visitors],
+              [t("Aujourd'hui"), summary.today],
+              [t("7 derniers jours"), summary.last_7_days],
+              [t("30 derniers jours"), summary.last_30_days],
+            ].map(([label, value]) => (
+              <article className="admin-stat-card" key={label}>
+                <h3>{label}</h3>
+                <strong className="admin-stat-value">{value}</strong>
+              </article>
+            ))}
+          </div>
+
+          <ChartCard title={t("Évolution des tentatives d'accès")}>
+            {attemptsSeries.some((point) => point.attempts > 0) ? (
+              <div className="admin-chart" role="img" aria-label={t("Évolution des tentatives d'accès à l'Admin sur la période sélectionnée")}>
+                <ResponsiveContainer width="100%" height={280}>
+                  <LineChart data={attemptsSeries} margin={{ top: 12, right: 12, left: -18, bottom: 4 }}>
+                    <CartesianGrid stroke="var(--admin-border)" strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey="timestamp" tickFormatter={(value) => formatChartDate(value, language, monthly)} minTickGap={24} tick={{ fill: "var(--admin-muted)", fontSize: 12 }} />
+                    <YAxis allowDecimals={false} tick={{ fill: "var(--admin-muted)", fontSize: 12 }} />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      labelFormatter={(value) => formatChartDate(value, language, monthly)}
+                      formatter={(value) => [value, t("Tentatives")]}
+                    />
+                    <Line type="monotone" dataKey="attempts" name={t("Tentatives")} stroke="#e45756" strokeWidth={3} dot={false} activeDot={{ r: 5 }} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            ) : <ChartEmpty>{t("Aucune tentative enregistrée sur cette période.")}</ChartEmpty>}
+          </ChartCard>
+
+          <section className="admin-table-card admin-access-attempts-table">
+            <h3>{t("Historique des tentatives")}</h3>
+            <label className="admin-search admin-access-attempts-search">
+              <span>{t("Rechercher route, visiteur, appareil, navigateur ou statut")}</span>
+              <input
+                type="search"
+                value={search}
+                maxLength={120}
+                onChange={(event) => onSearchChange(event.target.value)}
+                placeholder={t("Rechercher…")}
+              />
+            </label>
+            {tableData.items.length ? (
+              <div className="admin-table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th aria-sort={sortAscending ? "ascending" : "descending"}>
+                        <button className="admin-access-attempts-sort" type="button" onClick={onSort}>
+                          {t("Date et heure")} {sortAscending ? "↑" : "↓"}
+                        </button>
+                      </th>
+                      <th>{t("Visiteur pseudonymisé")}</th>
+                      <th>{t("Route")}</th>
+                      <th>{t("Appareil")}</th>
+                      <th>{t("Navigateur")}</th>
+                      <th>{t("Statut")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tableData.items.map((attempt) => (
+                      <tr key={attempt.id}>
+                        <td>{formatDateTime(attempt.created_at, language)}</td>
+                        <td title={attempt.visitor_hash || ""}>
+                          {attempt.visitor_hash
+                            ? `${attempt.visitor_hash.slice(0, 12)}…`
+                            : t("Identifiant indisponible")}
+                        </td>
+                        <td>{attempt.requested_route}</td>
+                        <td>{deviceLabels[attempt.device_type] || deviceLabels.unknown}</td>
+                        <td>{attempt.browser}</td>
+                        <td>{statusLabels[attempt.status] || attempt.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="admin-empty-copy">{t("Aucune tentative enregistrée sur cette période.")}</p>
+            )}
+            {tableData.total > 0 && (
+              <div className="admin-access-attempts-pagination">
+                <span>
+                  {t("Page {{page}} sur {{pages}}", { page, pages: pageCount })}
+                  {" · "}
+                  {t("{{count}} résultats", { count: tableData.total })}
+                </span>
+                <div className="admin-form-actions">
+                  <button
+                    className="admin-button admin-button--secondary"
+                    type="button"
+                    onClick={() => onPageChange(page - 1)}
+                    disabled={page <= 1}
+                  >
+                    {t("Précédent")}
+                  </button>
+                  <button
+                    className="admin-button admin-button--secondary"
+                    type="button"
+                    onClick={() => onPageChange(page + 1)}
+                    disabled={page >= pageCount}
+                  >
+                    {t("Suivant")}
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        </>
+      ) : null}
+    </section>
+  );
+}
+
 export default function AdminAnalyticsPage() {
   const { language, t } = useLanguage();
   const [period, setPeriod] = useState("30d");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [summary, setSummary] = useState(null);
-  const [dashboardStats, setDashboardStats] = useState(null);
   const [chartData, setChartData] = useState(null);
+  const [loadedRangeKey, setLoadedRangeKey] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const requestSequence = useRef(0);
+  const accessAttemptRequestSequence = useRef(0);
+  const loadAccessAttemptsRef = useRef(null);
+  const [accessAttemptSummary, setAccessAttemptSummary] = useState(null);
+  const [accessAttemptPageData, setAccessAttemptPageData] = useState(null);
+  const [accessAttemptLoading, setAccessAttemptLoading] = useState(true);
+  const [accessAttemptError, setAccessAttemptError] = useState("");
+  const [accessAttemptSearch, setAccessAttemptSearch] = useState("");
+  const [accessAttemptPage, setAccessAttemptPage] = useState(1);
+  const [accessAttemptSortAscending, setAccessAttemptSortAscending] = useState(false);
 
   const range = useMemo(
     () => rangeFor(period, customStart, customEnd),
     [period, customEnd, customStart]
   );
+  const rangeKey = range ? range.map((date) => date.toISOString()).join("|") : "";
   const load = useCallback(async () => {
     const requestId = requestSequence.current + 1;
     requestSequence.current = requestId;
     if (!range) {
       setSummary(null);
-      setDashboardStats(null);
       setChartData(null);
+      setLoadedRangeKey(null);
       setLoading(false);
       setError("Choisis des dates valides pour la période personnalisée.");
       return;
@@ -204,21 +423,20 @@ export default function AdminAnalyticsPage() {
     try {
       const startAt = range[0].toISOString();
       const endAt = range[1].toISOString();
-      const [analytics, stats, charts] = await Promise.all([
+      const [analytics, charts] = await Promise.all([
         getAnalyticsSummary(startAt, endAt),
-        getAdminDashboardStats(),
         getAnalyticsChartData(startAt, endAt),
       ]);
       if (requestId !== requestSequence.current) return;
       setSummary(analytics);
-      setDashboardStats(stats);
       setChartData(charts);
+      setLoadedRangeKey(`${startAt}|${endAt}`);
     } catch (loadError) {
       if (requestId !== requestSequence.current) return;
       console.error("Échec du chargement des statistiques Admin.", loadError);
       setSummary(null);
-      setDashboardStats(null);
       setChartData(null);
+      setLoadedRangeKey(null);
       setError("Impossible de charger les statistiques réelles.");
     } finally {
       if (requestId === requestSequence.current) setLoading(false);
@@ -228,6 +446,56 @@ export default function AdminAnalyticsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const loadAccessAttempts = useCallback(async () => {
+    const requestId = accessAttemptRequestSequence.current + 1;
+    accessAttemptRequestSequence.current = requestId;
+    const attemptRange = rangeFor(period, customStart, customEnd);
+    if (!attemptRange) {
+      setAccessAttemptSummary(null);
+      setAccessAttemptPageData(null);
+      setAccessAttemptLoading(false);
+      setAccessAttemptError("Choisis des dates valides pour la période personnalisée.");
+      return;
+    }
+
+    setAccessAttemptLoading(true);
+    setAccessAttemptError("");
+    setAccessAttemptSummary(null);
+    setAccessAttemptPageData(null);
+    try {
+      const startAt = attemptRange[0].toISOString();
+      const endAt = attemptRange[1].toISOString();
+      const [attemptSummary, attemptPageData] = await Promise.all([
+        getAdminAccessAttemptSummary({ startAt, endAt }),
+        listAdminAccessAttemptPage({
+          startAt,
+          endAt,
+          search: accessAttemptSearch,
+          pageSize: ACCESS_ATTEMPT_PAGE_SIZE,
+          pageOffset: (accessAttemptPage - 1) * ACCESS_ATTEMPT_PAGE_SIZE,
+          sortAscending: accessAttemptSortAscending,
+        }),
+      ]);
+      if (requestId !== accessAttemptRequestSequence.current) return;
+      setAccessAttemptSummary(attemptSummary);
+      setAccessAttemptPageData(attemptPageData);
+    } catch (loadError) {
+      if (requestId !== accessAttemptRequestSequence.current) return;
+      console.error("Échec du chargement des tentatives d’accès Admin.", loadError);
+      setAccessAttemptSummary(null);
+      setAccessAttemptPageData(null);
+      setAccessAttemptError("Impossible de charger les tentatives d'accès Admin.");
+    } finally {
+      if (requestId === accessAttemptRequestSequence.current) setAccessAttemptLoading(false);
+    }
+  }, [accessAttemptPage, accessAttemptSearch, accessAttemptSortAscending, customEnd, customStart, period]);
+
+  useEffect(() => {
+    loadAccessAttempts();
+  }, [loadAccessAttempts]);
+
+  loadAccessAttemptsRef.current = loadAccessAttempts;
 
   useEffect(() => {
     if (!supabase) return undefined;
@@ -242,6 +510,11 @@ export default function AdminAnalyticsPage() {
     ].forEach((table) => {
       channel.on("postgres_changes", { event: "*", schema: "public", table }, load);
     });
+    channel.on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "admin_access_attempts" },
+      () => loadAccessAttemptsRef.current?.()
+    );
     channel.subscribe();
     return () => { supabase.removeChannel(channel); };
   }, [load]);
@@ -285,7 +558,8 @@ export default function AdminAnalyticsPage() {
   const rangeLabel = range
     ? `${formatDate(range[0], language)} – ${formatDate(new Date(range[1].getTime() - 1), language)}`
     : "";
-  const totalTraining = Number(dashboardStats?.education || 0) + Number(dashboardStats?.certifications || 0);
+  const totalTraining = (chartData?.education.length || 0) + (chartData?.certifications.length || 0);
+  const currentRangeLoaded = loadedRangeKey === rangeKey && summary && chartData;
 
   return (
     <section className="admin-module admin-analytics-module" aria-labelledby="admin-analytics-title">
@@ -298,8 +572,11 @@ export default function AdminAnalyticsPage() {
       </div>
       <div className="admin-analytics-filters">
         <label className="admin-search">
-          <span>{t("Période des visites et messages")}</span>
-          <select value={period} onChange={(event) => setPeriod(event.target.value)}>
+          <span>{t("Période des statistiques")}</span>
+          <select value={period} onChange={(event) => {
+            setPeriod(event.target.value);
+            setAccessAttemptPage(1);
+          }}>
             <option value="today">{t("Aujourd’hui")}</option>
             <option value="7d">{t("7 derniers jours")}</option>
             <option value="30d">{t("30 derniers jours")}</option>
@@ -316,11 +593,17 @@ export default function AdminAnalyticsPage() {
           <>
             <label className="admin-search">
               <span>{t("Du")}</span>
-              <input type="date" value={customStart} onChange={(event) => setCustomStart(event.target.value)} />
+              <input type="date" value={customStart} onChange={(event) => {
+                setCustomStart(event.target.value);
+                setAccessAttemptPage(1);
+              }} />
             </label>
             <label className="admin-search">
               <span>{t("Au")}</span>
-              <input type="date" value={customEnd} onChange={(event) => setCustomEnd(event.target.value)} />
+              <input type="date" value={customEnd} onChange={(event) => {
+                setCustomEnd(event.target.value);
+                setAccessAttemptPage(1);
+              }} />
             </label>
           </>
         )}
@@ -328,17 +611,17 @@ export default function AdminAnalyticsPage() {
       {error && <p className="admin-alert" role="alert">{t(error)}</p>}
       {rangeLabel && <p className="admin-muted">{t("Période : {{range}}", { range: rangeLabel })}</p>}
 
-      {loading ? (
+      {loading || (range && !currentRangeLoaded && !error) ? (
         <p className="admin-empty-copy" role="status">{t("Chargement des statistiques…")}</p>
-      ) : dashboardStats && summary && chartData ? (
+      ) : currentRangeLoaded ? (
         <>
           <div className="admin-analytics-kpis">
             {[
-              [t("Total projets"), dashboardStats.projects],
-              [t("Total compétences"), dashboardStats.skills],
-              [t("Formations et certifications"), totalTraining],
-              [t("Messages reçus"), dashboardStats.messages],
-              [t("Visites du portfolio"), dashboardStats.page_views],
+              [t("Projets enregistrés sur la période"), chartData.projects.length],
+              [t("Compétences enregistrées sur la période"), chartData.skills.length],
+              [t("Formations et certifications enregistrées sur la période"), totalTraining],
+              [t("Messages reçus"), chartData.messages.length],
+              [t("Visites du portfolio"), summary.page_views],
             ].map(([label, value]) => (
               <article className="admin-stat-card" key={label}>
                 <h3>{label}</h3>
@@ -382,9 +665,9 @@ export default function AdminAnalyticsPage() {
               ) : <ChartEmpty>{t("Aucune visite enregistrée sur cette période.")}</ChartEmpty>}
             </ChartCard>
 
-            <ChartCard title={t("Répartition des projets par catégorie")}>
+            <ChartCard title={t("Projets enregistrés sur la période par catégorie")}>
               {projectCategories.length ? (
-                <div className="admin-chart admin-chart--pie" role="img" aria-label={t("Répartition des projets par catégorie")}>
+                <div className="admin-chart admin-chart--pie" role="img" aria-label={t("Projets enregistrés sur la période par catégorie")}>
                   <ResponsiveContainer width="100%" height={300}>
                     <PieChart>
                       <Pie data={projectCategories} dataKey="value" nameKey="name" cx="50%" cy="46%" outerRadius={94} paddingAngle={2}>
@@ -400,12 +683,12 @@ export default function AdminAnalyticsPage() {
                     </PieChart>
                   </ResponsiveContainer>
                 </div>
-              ) : <ChartEmpty>{t("Aucun projet à répartir par catégorie.")}</ChartEmpty>}
+              ) : <ChartEmpty>{t("Aucun projet enregistré sur la période.")}</ChartEmpty>}
             </ChartCard>
 
-            <ChartCard title={t("Niveaux des compétences")}>
+            <ChartCard title={t("Niveaux des compétences enregistrées sur la période")}>
               {skillLevels.length ? (
-                <div className="admin-chart" role="img" aria-label={t("Niveau de maîtrise enregistré pour chaque compétence")}>
+                <div className="admin-chart" role="img" aria-label={t("Niveaux des compétences enregistrées sur la période")}>
                   <ResponsiveContainer width="100%" height={Math.max(300, skillLevels.length * 38)}>
                     <BarChart data={skillLevels} layout="vertical" margin={{ top: 4, right: 18, left: 8, bottom: 4 }}>
                       <CartesianGrid stroke="var(--admin-border)" strokeDasharray="3 3" horizontal={false} />
@@ -416,12 +699,12 @@ export default function AdminAnalyticsPage() {
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
-              ) : <ChartEmpty>{t("Aucun niveau de maîtrise n’est renseigné pour les compétences.")}</ChartEmpty>}
+              ) : <ChartEmpty>{t("Aucun niveau de maîtrise n’est renseigné pour les compétences enregistrées sur la période.")}</ChartEmpty>}
             </ChartCard>
 
-            <ChartCard title={t("Formations et certifications par établissement")}>
+            <ChartCard title={t("Formations et certifications enregistrées sur la période par établissement")}>
               {educationAndCertifications.length ? (
-                <div className="admin-chart" role="img" aria-label={t("Nombre de formations et certifications par établissement")}>
+                <div className="admin-chart" role="img" aria-label={t("Formations et certifications enregistrées sur la période par établissement")}>
                   <ResponsiveContainer width="100%" height={Math.max(300, educationAndCertifications.length * 38)}>
                     <BarChart data={educationAndCertifications} layout="vertical" margin={{ top: 4, right: 18, left: 8, bottom: 4 }}>
                       <CartesianGrid stroke="var(--admin-border)" strokeDasharray="3 3" horizontal={false} />
@@ -482,6 +765,35 @@ export default function AdminAnalyticsPage() {
       ) : !error ? (
         <p className="admin-empty-copy">{t("Aucune donnée statistique disponible.")}</p>
       ) : null}
+
+      <AdminAccessAttemptsSection
+        language={language}
+        t={t}
+        range={range}
+        monthly={monthly}
+        rangeLabel={rangeLabel}
+        summary={accessAttemptSummary}
+        tableData={accessAttemptPageData}
+        loading={accessAttemptLoading}
+        error={accessAttemptError}
+        search={accessAttemptSearch}
+        page={accessAttemptPage}
+        pageSize={ACCESS_ATTEMPT_PAGE_SIZE}
+        sortAscending={accessAttemptSortAscending}
+        onSearchChange={(value) => {
+          setAccessAttemptPage(1);
+          setAccessAttemptSearch(value);
+        }}
+        onPageChange={setAccessAttemptPage}
+        onSort={() => {
+          setAccessAttemptPage(1);
+          setAccessAttemptSortAscending((current) => !current);
+        }}
+        onRefresh={() => {
+          load();
+          loadAccessAttempts();
+        }}
+      />
     </section>
   );
 }

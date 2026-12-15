@@ -494,6 +494,14 @@
 .admin-analytics-module .admin-table-card th { color: var(--admin-muted); }
 .admin-analytics-module .admin-stat-value { color: var(--admin-text); }
 .admin-analytics-module .admin-eyebrow { color: #a45d00; }
+.admin-access-attempts { display: grid; gap: 16px; margin-top: 28px; }
+.admin-access-attempts .admin-module-heading { margin-bottom: 0; }
+.admin-access-attempts-kpis { margin-bottom: 0; }
+.admin-access-attempts-search { max-width: 460px; }
+.admin-access-attempts-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; color: var(--admin-muted); }
+.admin-access-attempts-pagination .admin-form-actions { margin-top: 0; }
+.admin-access-attempts-sort { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-weight: inherit; text-transform: inherit; cursor: pointer; }
+.admin-access-attempts-sort:focus-visible { outline: 2px solid var(--admin-accent); outline-offset: 3px; }
 [data-theme="dark"] .admin-shell .admin-analytics-module {
   --admin-bg: #111214;
   --admin-surface: #1b1d20;

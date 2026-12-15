@@ -25,6 +25,7 @@ Ordre des scripts, après vérification manuelle du schéma :
 1. `supabase_portfolio.sql` : création initiale uniquement si les noms de tables et fonctions sont libres.
 2. `supabase_portfolio_sync_migration.sql` : champs de profil supplémentaires, archivage, agrégats protégés et activation Realtime lorsque la publication `supabase_realtime` existe.
 3. `supabase_portfolio_seed.sql` : profil et contenu statique existant. Il ne crée ni messages, ni certifications, ni ressources, ni statistiques fictives.
+4. `supabase/migrations/20261215193500_admin_access_attempts.sql` : ajoute le journal des tentatives Admin et ses fonctions de lecture réservées aux administrateurs. Vérifier les prérequis puis appliquer cette migration une seule fois.
 
 Le seed est idempotent pour les clés stables. Il met à jour les lignes portant les mêmes clés (profil `id=1`, projets `slug`, identifiants stables pour compétences et parcours).
 
@@ -39,5 +40,22 @@ L'Admin envoie les réponses via l'Edge Function `send-portfolio-reply`, qui vé
 1. Déploie `supabase/functions/send-portfolio-reply/index.ts` avec la Supabase CLI après avoir lié le projet approprié.
 2. Dans les secrets des Edge Functions Supabase, configure `RESEND_API_KEY` et `PORTFOLIO_REPLY_FROM` avec une adresse d'expédition vérifiée par Resend. Configure aussi `PORTFOLIO_ALLOWED_ORIGIN` avec l'origine du site.
 3. Ne place aucune de ces valeurs, ni la clé `service_role`, dans `.env` ou dans le frontend.
+
+### Tentatives d'accès à l'Admin
+
+Dans `src/App.js`, `/admin` affiche volontairement la 404 ; la route Admin protégée existante est `/usmangeek866`. Le journal observe ces deux chemins sans modifier le garde d'authentification ni le formulaire de connexion.
+
+Après avoir appliqué la migration ci-dessus, déployer `supabase/functions/log-admin-access-attempt/index.ts` avec `supabase functions deploy log-admin-access-attempt --no-verify-jwt`. La fonction vérifie elle-même tout jeton de session reçu, n'enregistre aucun événement pour un administrateur autorisé sur la vraie route Admin, et écrit avec la clé `service_role` uniquement côté serveur.
+
+Configurer dans les secrets Supabase :
+
+- `ADMIN_ACCESS_LOG_HMAC_SECRET` : secret aléatoire d'au moins 32 caractères, utilisé pour pseudonymiser l'adresse réseau et les clés anti-doublons.
+- `PORTFOLIO_ALLOWED_ORIGINS` : origines exactes autorisées, séparées par des virgules si nécessaire (par exemple l'origine de production et `http://localhost:3000`).
+
+L'adresse IP brute et le User-Agent complet ne sont pas conservés. Le compteur de visiteurs distincts est une estimation à partir d'une empreinte HMAC de l'adresse réseau ; si l'Edge Function ne reçoit pas d'adresse réseau exploitable, cette tentative n'entre pas dans ce compteur. Les rapports du navigateur sont dédoublonnés côté serveur. Les tentatives n'apparaîtront qu'après application de la migration, déploiement de la fonction et configuration de ces secrets.
+
+Le déclenchement de l'événement dépend du routeur React, car l'hébergement SPA actuel ne fournit pas de middleware HTTP côté serveur dans ce dépôt. La fonction Edge valide la session, dérive les informations techniques et écrit les données côté serveur, mais une requête ne peut pas être journalisée si le JavaScript ou l'appel réseau est bloqué. Une capture garantie de chaque requête HTTP nécessiterait un middleware configuré chez l'hébergeur.
+
+Aucune purge automatique des journaux n'est configurée ; définir une durée de conservation adaptée avant un déploiement en production.
 
 Realtime est utilisé par le site et l'Admin si les tables sont publiées et le service disponible. Sinon, les modifications restent enregistrées et sont visibles après rechargement.

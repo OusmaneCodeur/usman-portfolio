@@ -157,6 +157,99 @@ export async function listAnalyticsEvents() {
   return data || [];
 }
 
+function createAttemptRequestId() {
+  const cryptoApi = typeof window !== "undefined" ? window.crypto : null;
+  if (cryptoApi?.randomUUID) return cryptoApi.randomUUID();
+  if (!cryptoApi?.getRandomValues) {
+    throw new Error("Une source aléatoire sécurisée est requise pour identifier la tentative.");
+  }
+  const bytes = new Uint8Array(16);
+  cryptoApi.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+const ACCESS_ATTEMPT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function getAttemptRequestId(route) {
+  const storageKey = `admin-access-attempt:${route}`;
+  const now = Date.now();
+  try {
+    const stored = JSON.parse(window.sessionStorage.getItem(storageKey) || "null");
+    if (
+      typeof stored?.id === "string" &&
+      ACCESS_ATTEMPT_ID_PATTERN.test(stored.id) &&
+      typeof stored?.createdAt === "number" &&
+      now >= stored.createdAt &&
+      now - stored.createdAt < 60_000
+    ) {
+      return stored.id;
+    }
+
+    const id = createAttemptRequestId();
+    window.sessionStorage.setItem(storageKey, JSON.stringify({ id, createdAt: now }));
+    return id;
+  } catch {
+    return createAttemptRequestId();
+  }
+}
+
+export async function reportAdminAccessAttempt(route) {
+  if (typeof route !== "string") {
+    throw new Error("La route de tentative Admin est invalide.");
+  }
+  const isNotFoundAdminRoute = route === "/admin" || route.startsWith("/admin/");
+  const isProtectedAdminRoute = route === "/usmangeek866" || route.startsWith("/usmangeek866/");
+  if (!isNotFoundAdminRoute && !isProtectedAdminRoute) {
+    throw new Error("La route de tentative Admin est invalide.");
+  }
+
+  const { data, error } = await getClient().functions.invoke("log-admin-access-attempt", {
+    body: { route, requestId: getAttemptRequestId(route) },
+  });
+  if (error) throw error;
+  if (data?.ok !== true) {
+    throw new Error("L’Edge Function n’a pas confirmé le traitement de la tentative.");
+  }
+  return data;
+}
+
+export async function getAdminAccessAttemptSummary({
+  startAt,
+  endAt,
+}) {
+  const { data, error } = await getClient().rpc("portfolio_admin_access_attempt_summary", {
+    p_start_at: startAt,
+    p_end_at: endAt,
+  });
+  if (error) throw error;
+  if (!data) throw new Error("Aucun résumé des tentatives d’accès Admin n’a été retourné.");
+  return data;
+}
+
+export async function listAdminAccessAttemptPage({
+  startAt,
+  endAt,
+  search,
+  pageSize,
+  pageOffset,
+  sortAscending,
+}) {
+  const { data, error } = await getClient().rpc("portfolio_admin_access_attempt_page", {
+    p_start_at: startAt,
+    p_end_at: endAt,
+    p_search: search,
+    p_page_size: pageSize,
+    p_page_offset: pageOffset,
+    p_sort_ascending: sortAscending,
+  });
+  if (error) throw error;
+  if (!data) throw new Error("Aucune page de tentatives d’accès Admin n’a été retournée.");
+  return data;
+}
+
 export async function getAnalyticsSummary(startAt, endAt) {
   const { data, error } = await getClient().rpc("portfolio_admin_analytics_summary", {
     start_at: startAt,
@@ -190,10 +283,14 @@ async function listMessagesReceivedBetween(client, startAt, endAt) {
 export async function getAnalyticsChartData(startAt, endAt) {
   const client = getClient();
   const [projects, skills, education, certifications, messages] = await Promise.all([
-    client.from("portfolio_projects").select("categories, category_label"),
-    client.from("portfolio_skills").select("title, level"),
-    client.from("portfolio_journey").select("organization").eq("entry_type", "education"),
-    client.from("portfolio_certifications").select("issuer"),
+    client.from("portfolio_projects").select("categories, category_label")
+      .gte("created_at", startAt).lt("created_at", endAt),
+    client.from("portfolio_skills").select("title, level")
+      .gte("created_at", startAt).lt("created_at", endAt),
+    client.from("portfolio_journey").select("organization")
+      .eq("entry_type", "education").gte("created_at", startAt).lt("created_at", endAt),
+    client.from("portfolio_certifications").select("issuer")
+      .gte("created_at", startAt).lt("created_at", endAt),
     listMessagesReceivedBetween(client, startAt, endAt),
   ]);
 
